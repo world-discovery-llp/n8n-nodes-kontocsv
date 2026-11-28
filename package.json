@@ -1,0 +1,52 @@
+{
+  "name": "n8n-nodes-kontocsv",
+  "version": "0.1.0",
+  "description": "Bank statement to CSV, DATEV, MT940, CAMT.053 and accounting exports with existing KontoCSV credits.",
+  "license": "MIT",
+  "author": "World Discovery LLP",
+  "homepage": "https://www.kontocsv.de",
+  "keywords": [
+    "n8n-community-node-package",
+    "n8n",
+    "bank statements",
+    "accounting",
+    "csv",
+    "datev"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist"
+  ],
+  "main": "dist/nodes/KontoCsv/KontoCsv.node.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-icon.js",
+    "test": "node --test test/*.test.js",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "credentials": [
+      "dist/credentials/KontoCsvOAuth2Api.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/KontoCsv/KontoCsv.node.js"
+    ]
+  },
+  "devDependencies": {
+    "n8n-workflow": "^2.49.6",
+    "typescript": "^5.9.0",
+    "@types/node": "^22.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/world-discovery-llp/n8n-nodes-kontocsv.git"
+  },
+  "bugs": {
+    "url": "https://github.com/world-discovery-llp/n8n-nodes-kontocsv/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
