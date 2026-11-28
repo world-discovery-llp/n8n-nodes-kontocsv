@@ -1,27 +1,26 @@
 name: Publish KontoCSV n8n package
-
 on:
   release:
     types: [published]
-
 permissions:
   contents: read
   id-token: write
-
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Verify
+      - name: Build and test
         run: |
           npm ci
           npm run build
           npm test
+      - name: Verify community node rules
+        run: npx --yes @n8n/scan-community-package .
       - name: Publish using npm Trusted Publishing (OIDC)
         run: npm publish --access public

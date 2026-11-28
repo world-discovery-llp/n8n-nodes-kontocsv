@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "description": "Bank statement to CSV, DATEV, MT940, CAMT.053 and accounting exports with existing KontoCSV credits.",
   "license": "MIT",
-  "author": "World Discovery LLP",
+  "author": {
+    "name": "World Discovery LLP",
+    "email": "support@edictiq.com"
+  },
   "homepage": "https://www.kontocsv.de",
   "keywords": [
     "n8n-community-node-package",
@@ -48,5 +51,8 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
   }
 }

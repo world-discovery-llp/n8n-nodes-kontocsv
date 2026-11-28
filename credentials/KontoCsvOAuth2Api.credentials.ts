@@ -8,7 +8,8 @@ import type { ICredentialType, INodeProperties } from 'n8n-workflow';
  */
 export class KontoCsvOAuth2Api implements ICredentialType {
   name = 'kontoCsvOAuth2Api';
-  displayName = 'KontoCSV OAuth2';
+  displayName = 'KontoCSV OAuth2 API';
+  icon = 'file:../nodes/KontoCsv/kontocsv.svg' as const;
   documentationUrl = 'https://www.kontocsv.de/en/signup';
   extends = ['oAuth2Api'];
   properties: INodeProperties[] = [

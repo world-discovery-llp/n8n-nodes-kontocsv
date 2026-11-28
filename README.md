@@ -1,18 +1,19 @@
 # KontoCSV for n8n
 
-Eight operations reuse the existing production KontoCSV MCP accounting pipeline. This integration neither calculates new prices nor uses a new credit ledger. Conversions reserve existing credits only after explicit authorization; MT940/CAMT.053 retain the strict bank-balance validation of KontoCSV.
+Use KontoCSV's secure bank statement conversion in n8n, reusing the existing credit wallet, accounting formats and validation pipeline. This node provides a native REST interface to the same **central Better Auth/OAuth service** used by KontoCSV's other connectors.
 
-## New user onboarding
+## Connect
+1. Create an account at https://www.kontocsv.de/en/signup or sign in with the normal KontoCSV OAuth dialog.
+2. Create an n8n credential with OAuth2 PKCE and the dedicated n8n application registration/callback. No secrets are embedded in this package.
+3. Create a secure browser upload session. A customer uploads the document on KontoCSV's own website; the statement does not flow through Zapier/n8n in raw form.
+4. Inspect the statement and prepare a quote. Then, only with the account holder's explicit confirmation and sufficient existing credits, start conversion and download the validated export.
 
-The user signs up at https://www.kontocsv.de/en/signup and signs in through the existing KontoCSV OAuth authorization dialog. The n8n integration requires a publisher-registered OAuth2 client with **authorization-code and PKCE S256**. **Do not** enable unrestricted dynamic client registration. Register the n8n callback URI in the KontoCSV OAuth provider and use the resulting client credentials in n8n's OAuth2 connection.
+MT940/CAMT.053 and other output profiles retain all existing balance and quality guards. No direct Stripe checkout and no separate credit accounting are exposed here.
 
-The integration uses `https://www.kontocsv.de/api/mcp/claude`, the existing browser-upload directory profile, not the full commerce MCP. Upload remains private to KontoCSV; browser upload is completed before inspection and conversion. No Checkout tool is exposed. New accounts need purchased credits to convert.
+## Integration interface
+Vendor-owned REST actions live under `/api/integrations/n8n/{resource}/{action}`. Their implementation uses the same authenticated KontoCSV tools, credit guards and download validation as the production MCP clients; the n8n node itself is not an MCP protocol proxy.
 
-## Release requirements
+## Release
+Public MIT source: https://github.com/world-discovery-llp/n8n-nodes-kontocsv . Before publishing 0.1.0, deploy the additive REST adapter, verify new-user signup and OAuth PKCE callback, inspect a synthetic test statement, verify insufficient credits and one expressly confirmed conversion, run `npm ci && npm run build && npm test`, the official community scanner and runtime checks. Publish from GitHub Actions using npm provenance, then submit the npm URL at https://creators.n8n.io/nodes .
 
-1. Create a public repository for `n8n-nodes-kontocsv` and configure its actual URL in package.json.
-2. Register OAuth client(s), configure callback redirect and verify real PKCE login, refresh, file upload and credit debit in a test account.
-3. Run `npm ci && npm run build && npm test`, configure GitHub OIDC + npm provenance release, publish npm package and submit through https://creators.n8n.io/nodes .
-4. Do not publish as verified until accepted by n8n.
-
-Draft: not live, not submitted; no user financial data in fixtures.
+Status: **pre-release**. No production billing or integration rollout has been authorized by this README.

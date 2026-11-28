@@ -3,3 +3,4 @@ dist/
 *.tsbuildinfo
 .n8n/
 .zapier/
+scan-result.json
