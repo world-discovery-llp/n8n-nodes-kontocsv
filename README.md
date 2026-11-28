@@ -1,19 +1,30 @@
 # KontoCSV for n8n
 
-Use KontoCSV's secure bank statement conversion in n8n, reusing the existing credit wallet, accounting formats and validation pipeline. This node provides a native REST interface to the same **central Better Auth/OAuth service** used by KontoCSV's other connectors.
+KontoCSV securely converts bank statements into accounting-ready exports. This community node uses native REST actions backed by the **existing KontoCSV OAuth2, credit wallet and validated conversion pipeline**. It does not create a separate billing implementation.
 
 ## Connect
-1. Create an account at https://www.kontocsv.de/en/signup or sign in with the normal KontoCSV OAuth dialog.
-2. Create an n8n credential with OAuth2 PKCE and the dedicated n8n application registration/callback. No secrets are embedded in this package.
-3. Create a secure browser upload session. A customer uploads the document on KontoCSV's own website; the statement does not flow through Zapier/n8n in raw form.
-4. Inspect the statement and prepare a quote. Then, only with the account holder's explicit confirmation and sufficient existing credits, start conversion and download the validated export.
 
-MT940/CAMT.053 and other output profiles retain all existing balance and quality guards. No direct Stripe checkout and no separate credit accounting are exposed here.
+1. Add the **KontoCSV OAuth2 API** credential in n8n.
+2. Connect via the existing KontoCSV signup/login/SSO/consent flow (https://www.kontocsv.de/en/signup). After authorisation you return to n8n.
+3. Create a secure browser upload link. Uploads remain on KontoCSV and are not passed in raw form through n8n.
+4. Inspect the statement, prepare a credit quote and, only after the account holder explicitly authorises the charge, start the conversion.
+5. Check the status and download only an export approved by KontoCSV's quality gates.
 
-## Integration interface
-Vendor-owned REST actions live under `/api/integrations/n8n/{resource}/{action}`. Their implementation uses the same authenticated KontoCSV tools, credit guards and download validation as the production MCP clients; the n8n node itself is not an MCP protocol proxy.
+Credit purchases take place on KontoCSV, not inside this node. A conversion without sufficient credits or explicit confirmation is rejected.
+
+## OAuth integration
+
+The node uses Dynamic Client Registration (DCR) and PKCE S256 against the existing central Better Auth OAuth provider. The server must have **`KONTOCSV_MCP_N8N_DCR=1`** enabled after release approval. DCR is *restricted to exact official n8n Cloud callbacks*; arbitrary third-party redirect hosts are rejected. Self-hosted n8n instances require an explicitly registered OAuth client, not an unrestricted registration endpoint.
+
+This is **not** a generic MCP wrapper: the node calls the vendor-owned REST actions under `/api/integrations/n8n/`. These REST actions delegate authorization and execution to the existing protected KontoCSV conversion tools.
 
 ## Release
-Public MIT source: https://github.com/world-discovery-llp/n8n-nodes-kontocsv . Before publishing 0.1.0, deploy the additive REST adapter, verify new-user signup and OAuth PKCE callback, inspect a synthetic test statement, verify insufficient credits and one expressly confirmed conversion, run `npm ci && npm run build && npm test`, the official community scanner and runtime checks. Publish from GitHub Actions using npm provenance, then submit the npm URL at https://creators.n8n.io/nodes .
 
-Status: **pre-release**. No production billing or integration rollout has been authorized by this README.
+Package: `n8n-nodes-kontocsv` / MIT license
+GitHub: https://github.com/world-discovery-llp/n8n-nodes-kontocsv
+
+Before publication: deploy the additive REST adapter and restricted OAuth DCR policy, test new-user signup and returning-user login in a real n8n Cloud instance, test failed auth, credit shortage, explicit conversion confirmation and export quality, then verify CI and the official n8n scanner.
+
+GitHub Actions create a **staged** npm release with OIDC provenance. The owner must separately approve the staged version through npm 2FA. Only then submit the public npm URL to https://creators.n8n.io/nodes .
+
+**Status: source prepared, not publicly released.**

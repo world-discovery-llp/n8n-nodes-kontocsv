@@ -8,6 +8,8 @@ test('Uses vendor REST actions with the existing KontoCSV OAuth2 credential', ()
   assert.match(node, /https:\/\/www\.kontocsv\.de\/api\/integrations\/n8n/);
   assert.doesNotMatch(node, /jsonrpc|tools\/call/);
   assert.match(credential, /oAuth2Api/);
+  assert.match(credential, /useDynamicClientRegistration/);
+  assert.ok(credential.includes("https://www.kontocsv.de/api/mcp/claude"));
   assert.match(credential, /grantType[\s\S]*?pkce/);
   assert.doesNotMatch(credential, /clientSecret.*default:.*secret/i);
 });

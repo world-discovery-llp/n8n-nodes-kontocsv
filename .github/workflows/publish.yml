@@ -23,4 +23,4 @@ jobs:
       - name: Verify community node rules
         run: npx --yes @n8n/scan-community-package .
       - name: Publish using npm Trusted Publishing (OIDC)
-        run: npm publish --access public
+        run: npm stage publish --access public

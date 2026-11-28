@@ -1,10 +1,10 @@
 import type { ICredentialType, INodeProperties } from 'n8n-workflow';
 
 /**
- * The existing KontoCSV Better Auth OAuth server handles signup, login, SSO
- * and return-to-connector consent. n8n supplies the OAuth callback URL.
- * A dedicated client must be registered for this callback; do not enable
- * global open DCR or embed client secrets in this public package.
+ * Uses the existing Better Auth OAuth provider and the n8n hosted client
+ * registration policy. New customers sign up or log in via KontoCSV and
+ * return to the same n8n credential after consent. S256 PKCE is enforced
+ * server-side; no client secret or user data is embedded in this package.
  */
 export class KontoCsvOAuth2Api implements ICredentialType {
   name = 'kontoCsvOAuth2Api';
@@ -14,22 +14,16 @@ export class KontoCsvOAuth2Api implements ICredentialType {
   extends = ['oAuth2Api'];
   properties: INodeProperties[] = [
     {
-      displayName: 'Authorization URL',
-      name: 'authUrl',
+      displayName: 'Use Dynamic Client Registration',
+      name: 'useDynamicClientRegistration',
       type: 'hidden',
-      default: 'https://www.kontocsv.de/api/auth/oauth2/authorize',
+      default: true,
     },
     {
-      displayName: 'Access Token URL',
-      name: 'accessTokenUrl',
+      displayName: 'Server URL',
+      name: 'serverUrl',
       type: 'hidden',
-      default: 'https://www.kontocsv.de/api/auth/oauth2/token',
-    },
-    {
-      displayName: 'Scope',
-      name: 'scope',
-      type: 'hidden',
-      default: 'mcp:tools',
+      default: 'https://www.kontocsv.de/api/mcp/claude',
     },
     {
       displayName: 'Grant Type',
