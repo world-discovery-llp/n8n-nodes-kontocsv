@@ -23,7 +23,7 @@ This is **not** a generic MCP wrapper: the node calls the vendor-owned REST acti
 Package: `n8n-nodes-kontocsv` / MIT license
 GitHub: https://github.com/world-discovery-llp/n8n-nodes-kontocsv
 
-Before publication: deploy the additive REST adapter and restricted OAuth DCR policy, test new-user signup and returning-user login in a real n8n Cloud instance, test failed auth, credit shortage, explicit conversion confirmation and export quality, then verify CI and the official n8n scanner.
+Before publication: deploy the additive REST adapter and restricted OAuth DCR policy, then test signup/login, failed authentication, credit shortage, explicit conversion confirmation and export quality. **Unverified community nodes cannot be installed on n8n Cloud**: use self-hosted n8n with an explicitly registered OAuth callback to exercise this node before verification. The n8n Cloud built-in MCP client can separately test the central OAuth flow. Package CI and the official n8n scanner must remain green.
 
 GitHub Actions create a **staged** npm release with OIDC provenance. The owner must separately approve the staged version through npm 2FA. Only then submit the public npm URL to https://creators.n8n.io/nodes .
 
