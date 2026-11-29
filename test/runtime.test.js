@@ -50,3 +50,40 @@ test('KontoCSV runtime forwards explicitly consented conversion via the protecte
   });
   assert.equal(items[0][0].json.status, 'queued');
 });
+
+const cases = [
+  ['create_browser_upload_session', {filename:'synthetic.pdf', mediaType:'application/pdf', locale:'en'}, 'statement/upload-session'],
+  ['complete_browser_upload', {uploadSessionId:'upload.'+'x'.repeat(700)}, 'statement/complete-upload'],
+  ['inspect_bank_statement', {sourceId:'s2.'+'x'.repeat(700), locale:'en'}, 'statement/inspect'],
+  ['prepare_bank_statement_conversion', {sourceId:'s2.'+'x'.repeat(700), exportProfile:'wave_csv',locale:'en'}, 'conversion/prepare'],
+  ['get_conversion_status', {jobId:'synthetic-job'}, 'conversion/status'],
+  ['download_accounting_export', {jobId:'synthetic-job'}, 'conversion/download'],
+];
+for(const [operation,values,path] of cases) {
+  test('forwards '+operation+' without altering capability IDs', async () => {
+    const {context,calls}=execution(operation,values);
+    await new KontoCsv().execute.call(context);
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].request.url,'https://www.kontocsv.de/api/integrations/n8n/'+path);
+    assert.deepEqual(calls[0].request.body,values);
+  });
+}
+test('long quote ID is preserved and credit confirmation is not an expression',async()=>{
+  const quoteId='q2.'+'x'.repeat(1000);
+  const {context,calls}=execution('convert_bank_statement_for_accounting',{quoteId,confirmedByUser:true});
+  await new KontoCsv().execute.call(context);
+  assert.equal(calls[0].request.body.quoteId,quoteId);
+  const prop=new KontoCsv().description.properties.find(p=>p.name==='confirmedByUser');
+  assert.equal(prop.default,false);
+  assert.equal(prop.noDataExpression,true);
+});
+test('rejects inherited operation names before making a request',async()=>{
+  const {context,calls}=execution('constructor',{});
+  await assert.rejects(()=>new KontoCsv().execute.call(context));
+  assert.equal(calls.length,0);
+});
+test('all 24 server-supported export profiles are available',()=>{
+  const profiles=new KontoCsv().description.properties.find(p=>p.name==='exportProfile').options.map(x=>x.value);
+  assert.equal(new Set(profiles).size,24);
+  for(const p of ['wave_csv','pennylane_fr','teamsystem_contabilita_in_cloud','quickbooks_qbo'])assert.ok(profiles.includes(p));
+});

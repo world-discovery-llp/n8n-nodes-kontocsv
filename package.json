@@ -1,11 +1,11 @@
 {
   "name": "n8n-nodes-kontocsv",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Bank statement to CSV, DATEV, MT940, CAMT.053 and accounting exports with existing KontoCSV credits.",
   "license": "MIT",
   "author": {
     "name": "World Discovery LLP",
-    "email": "support@edictiq.com"
+    "email": "support@kontocsv.com"
   },
   "homepage": "https://www.kontocsv.de",
   "keywords": [
@@ -20,7 +20,9 @@
     "node": ">=20"
   },
   "files": [
-    "dist"
+    "dist/credentials/KontoCsvOAuth2Api.credentials.js",
+    "dist/nodes/KontoCsv/KontoCsv.node.js",
+    "dist/nodes/KontoCsv/kontocsv.svg"
   ],
   "main": "dist/nodes/KontoCsv/KontoCsv.node.js",
   "scripts": {
