@@ -32,3 +32,21 @@ test('All existing operations remain available as separate resource actions', ()
   ]) assert.match(node, new RegExp(op));
   assert.match(node, /displayName: 'Resource'/);
 });
+
+test('importable example links the same quote and job automatically, with spending off and bounded polling',()=>{
+ const flow=JSON.parse(fs.readFileSync('examples/statement-to-accounting.json','utf8'));
+ assert.equal(flow.active,false);
+ const nodes=flow.nodes;
+ const start=nodes.find(x=>x.parameters.operation==='convert_bank_statement_for_accounting');
+ assert.equal(start.parameters.confirmedByUser,false);
+ assert.equal(start.parameters.maximumCredits,1);
+ assert.equal(start.parameters.quoteId,'={{ $json.quoteId }}');
+ assert.equal(nodes.filter(x=>x.parameters.operation==='convert_bank_statement_for_accounting').length,1);
+ assert.equal(nodes.find(x=>x.parameters.operation==='upload_statement').parameters.binaryPropertyName,'data');
+ assert.equal(nodes.find(x=>x.parameters.operation==='download_export_file').parameters.outputBinaryPropertyName,'data');
+ assert.equal(nodes.find(x=>x.parameters.operation==='download_export_file').parameters.jobId,'={{ $json.jobId }}');
+ assert.match(JSON.stringify(nodes.find(x=>x.name==='Still processing?').parameters),/\$runIndex < 29/);
+ assert.equal(flow.connections['Still processing?'].main[0][0].node,'Wait 10 seconds');
+ assert.equal(flow.connections['Validated export?'].main[0][0].node,'Download export file');
+ assert.ok(nodes.every(x=>!x.credentials));
+});

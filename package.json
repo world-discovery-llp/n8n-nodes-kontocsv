@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-kontocsv",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Bank statement to CSV, DATEV, MT940, CAMT.053 and accounting exports with existing KontoCSV credits.",
   "license": "MIT",
   "author": {
