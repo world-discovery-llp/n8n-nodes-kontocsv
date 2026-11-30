@@ -34,7 +34,7 @@ test('All existing operations remain available as separate resource actions', ()
 });
 
 test('importable example links the same quote and job automatically, with spending off and bounded polling',()=>{
- const flow=JSON.parse(fs.readFileSync('examples/statement-to-accounting.json','utf8'));
+ const flow=JSON.parse(fs.readFileSync('examples/advanced-conversion-control.json','utf8'));
  assert.equal(flow.active,false);
  const nodes=flow.nodes;
  const start=nodes.find(x=>x.parameters.operation==='convert_bank_statement_for_accounting');
@@ -49,4 +49,14 @@ test('importable example links the same quote and job automatically, with spendi
  assert.equal(flow.connections['Still processing?'].main[0][0].node,'Wait 10 seconds');
  assert.equal(flow.connections['Validated export?'].main[0][0].node,'Download export file');
  assert.ok(nodes.every(x=>!x.credentials));
+});
+
+test('primary example is exactly three nodes and one product action, with no technical IDs',()=>{
+ const f=JSON.parse(fs.readFileSync('examples/statement-to-accounting.json','utf8'));
+ assert.equal(f.active,false);assert.equal(f.nodes.length,3);
+ const product=f.nodes.filter(n=>n.type==='n8n-nodes-kontocsv.kontoCsv');
+ assert.equal(product.length,1);
+ assert.deepEqual(product[0].parameters,{resource:'statement',operation:'convert_statement',binaryPropertyName:'data',exportProfile:'standard_bank',maximumCredits:1,confirmedByUser:false});
+ assert.ok(f.nodes.every(n=>!n.credentials));
+ assert.equal(f.connections['Fetch synthetic PDF'].main[0][0].node,'Convert bank statement');
 });

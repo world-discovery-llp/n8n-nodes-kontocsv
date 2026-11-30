@@ -6,9 +6,10 @@ import type {
   INodeTypeDescription,
   INode,
 } from 'n8n-workflow';
-import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
+import { NodeConnectionTypes, NodeOperationError, sleepUnlessExecutionCancelled } from 'n8n-workflow';
 
 const paths: Record<string, string> = {
+  convert_statement: 'statement/direct-upload-session',
   upload_statement: 'statement/direct-upload-session',
   create_browser_upload_session: 'statement/upload-session',
   complete_browser_upload: 'statement/complete-upload',
@@ -76,7 +77,7 @@ export class KontoCsv implements INodeType {
     icon: { light: 'file:kontocsv.svg', dark: 'file:kontocsv.svg' },
     group: ['transform'],
     version: 1,
-    description: 'Upload bank statements from workflow files and return accounting-ready exports with existing credits',
+    description: 'Convert a PDF or CSV bank statement to an accounting file in one step',
     defaults: { name: 'KontoCSV' },
     subtitle: '={{$parameter["operation"]}}',
     usableAsTool: true,
@@ -166,16 +167,16 @@ export class KontoCsv implements INodeType {
             action: 'Complete a secure browser upload',
           },
           {
+            name: 'Convert',
+            value: 'convert_statement',
+            description: 'Convert a PDF or CSV bank statement into a validated accounting file in one step',
+            action: 'Convert a bank statement',
+          },
+          {
             name: 'Create Browser Upload Link',
             value: 'create_browser_upload_session',
             description: 'Generate a secure upload session',
             action: 'Create a secure browser upload link',
-          },
-          {
-            name: 'Upload',
-            value: 'upload_statement',
-            description: 'Upload a PDF or CSV file received from a previous workflow node (up to 100 MiB)',
-            action: 'Upload a statement from workflow binary data',
           },
           {
             name: 'Inspect',
@@ -183,8 +184,14 @@ export class KontoCsv implements INodeType {
             description: 'Inspect a statement without using credits',
             action: 'Inspect a bank statement',
           },
+          {
+            name: 'Upload',
+            value: 'upload_statement',
+            description: 'Upload a PDF or CSV file received from a previous workflow node (up to 100 MiB)',
+            action: 'Upload a statement from workflow binary data',
+          },
         ],
-        default: 'upload_statement',
+        default: 'convert_statement',
       },
       {
         displayName: 'Input Binary Field',
@@ -193,7 +200,7 @@ export class KontoCsv implements INodeType {
         default: 'data',
         required: true,
         description: 'Name of the binary property containing the PDF or CSV from the previous node',
-        displayOptions: { show: { operation: ['upload_statement'] } },
+        displayOptions: { show: { operation: ['upload_statement', 'convert_statement'] } },
       },
       {
         displayName: 'Output Binary Field',
@@ -269,7 +276,7 @@ export class KontoCsv implements INodeType {
         type: 'options',
         default: 'standard_bank',
         options: exportProfiles,
-        displayOptions: { show: { operation: ['prepare_bank_statement_conversion'] } },
+        displayOptions: { show: { operation: ['prepare_bank_statement_conversion', 'convert_statement'] } },
       },
       {
         displayName: 'Quote ID',
@@ -288,7 +295,7 @@ export class KontoCsv implements INodeType {
         typeOptions: { minValue: 1, maxValue: 1000000, numberPrecision: 0 },
         noDataExpression: true,
         description: 'Owner-approved spending limit per statement. KontoCSV checks this against the signed quote before reserving credits.',
-        displayOptions: { show: { operation: ['convert_bank_statement_for_accounting'] } },
+        displayOptions: { show: { operation: ['convert_bank_statement_for_accounting', 'convert_statement'] } },
       },
       {
         displayName: 'Confirm Credit Charge',
@@ -298,7 +305,19 @@ export class KontoCsv implements INodeType {
         default: false,
         required: true,
         description: 'Whether the account holder explicitly approved spending existing KontoCSV credits for this conversion. Never delegate this decision to an AI expression.',
-        displayOptions: { show: { operation: ['convert_bank_statement_for_accounting'] } },
+        displayOptions: { show: { operation: ['convert_bank_statement_for_accounting', 'convert_statement'] } },
+      },
+      {
+        displayName: 'Options',
+        name: 'options',
+        type: 'collection',
+        placeholder: 'Add Option',
+        default: {},
+        displayOptions: { show: { operation: ['convert_statement'] } },
+        options: [
+          { displayName: 'Locale', name: 'locale', type: 'options', default: 'en', options: ['DE', 'EN', 'ES', 'FR', 'IT', 'NL'].map(name => ({ name, value: name.toLowerCase() })) },
+          { displayName: 'Output Binary Field', name: 'outputBinaryPropertyName', type: 'string', default: 'data', description: 'Name of the binary property containing the finished accounting file' },
+        ],
       },
       {
         displayName: 'Job ID',
@@ -319,16 +338,57 @@ export class KontoCsv implements INodeType {
     const output: INodeExecutionData[] = [];
 
     for (let i = 0; i < input.length; i++) {
+      let compound = false;
+      let startAttempted = false;
+      let jobId: string | undefined;
       try {
         const operation = this.getNodeParameter('operation', i) as string;
+        compound = operation === 'convert_statement';
         const path = Object.hasOwn(paths, operation) ? paths[operation] : undefined;
         if (!path) throw new NodeOperationError(this.getNode(), 'Unsupported KontoCSV operation', { itemIndex: i });
 
+        const request = async (endpoint: string, payload: IDataObject): Promise<IDataObject> => {
+          const result = await this.helpers.httpRequestWithAuthentication.call(this, 'kontoCsvOAuth2Api', {
+            url: `https://www.kontocsv.de/api/integrations/n8n/${endpoint}`,
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: payload,
+            json: true,
+            timeout: 60_000,
+          }) as IDataObject;
+          if (!result || typeof result !== 'object' || Array.isArray(result)) {
+            throw new NodeOperationError(this.getNode(), 'Invalid KontoCSV response', { itemIndex: i });
+          }
+          return result;
+        };
+        const compoundOptions = compound ? (this.getNodeParameter('options', i, {}) || {}) as IDataObject : {};
+        const signal = compound ? this.getExecutionCancelSignal?.() : undefined;
+        const checkCancelled = () => {
+          if (signal?.aborted) throw new NodeOperationError(this.getNode(), 'Execution cancelled', { itemIndex: i });
+        };
+        let approvedCredits = 0;
+        if (compound) {
+          if (this.getNodeParameter('confirmedByUser', i) !== true) {
+            throw new NodeOperationError(this.getNode(), 'Authorize the credit charge before converting a file', { itemIndex: i });
+          }
+          approvedCredits = this.getNodeParameter('maximumCredits', i) as number;
+          if (!Number.isSafeInteger(approvedCredits) || approvedCredits < 1 || approvedCredits > 1000000) {
+            throw new NodeOperationError(this.getNode(), 'Set a positive maximum credit budget per file', { itemIndex: i });
+          }
+          if (this.getNode().retryOnFail) {
+            throw new NodeOperationError(this.getNode(), 'Disable Retry On Fail for this paid action. Resume an existing job instead of starting another conversion.', { itemIndex: i });
+          }
+          if (compoundOptions.outputBinaryPropertyName !== undefined && (typeof compoundOptions.outputBinaryPropertyName !== 'string' || !compoundOptions.outputBinaryPropertyName || ['__proto__', 'constructor', 'prototype'].includes(compoundOptions.outputBinaryPropertyName))) {
+            throw new NodeOperationError(this.getNode(), 'Invalid output binary field', { itemIndex: i });
+          }
+          checkCancelled();
+        }
         const body: IDataObject = {};
         let uploadBytes: Buffer | undefined;
         let uploadFilename = '';
         let uploadMediaType = '';
         switch (operation) {
+          case 'convert_statement':
           case 'upload_statement': {
             const field = this.getNodeParameter('binaryPropertyName', i) as string;
             const file = this.helpers.assertBinaryData(i, field);
@@ -352,7 +412,7 @@ export class KontoCsv implements INodeType {
             body.filename = filename;
             body.mediaType = uploadMediaType;
             body.fileSizeBytes = uploadBytes.length;
-            body.locale = this.getNodeParameter('locale', i) as string;
+            body.locale = compound ? (typeof compoundOptions.locale === 'string' ? compoundOptions.locale : 'en') : this.getNodeParameter('locale', i) as string;
             break;
           }
           case 'create_browser_upload_session':
@@ -394,17 +454,9 @@ export class KontoCsv implements INodeType {
             break;
         }
 
-        const response = await this.helpers.httpRequestWithAuthentication.call(this, 'kontoCsvOAuth2Api', {
-          url: `https://www.kontocsv.de/api/integrations/n8n/${path}`,
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body,
-          json: true,
-        }) as IDataObject;
-        if (!response || typeof response !== 'object' || Array.isArray(response)) {
-          throw new NodeOperationError(this.getNode(), 'Invalid KontoCSV response', { itemIndex: i });
-        }
-        if (operation === 'upload_statement') {
+        let response = await request(path, body);
+        let creditsReserved: number | undefined;
+        if (operation === 'upload_statement' || compound) {
           const url = signedStorageUrl(this.getNode(), response.uploadUrl, 'upload');
           const publicKey = response.storagePublicKey;
           if (typeof publicKey !== 'string' || !publicKey || typeof response.sourceId !== 'string' || !uploadBytes) {
@@ -428,11 +480,68 @@ export class KontoCsv implements INodeType {
           } catch {
             throw new NodeOperationError(this.getNode(), 'Secure file upload failed; no credits were charged', { itemIndex: i });
           }
-          output.push({ json: {
-            sourceId: response.sourceId, filename: uploadFilename, mediaType: uploadMediaType,
-            fileSizeBytes: uploadBytes.length, expiresAt: response.expiresAt,
-          }, pairedItem: { item: i } });
-        } else if (operation === 'download_export_file') {
+          if (!compound) {
+            output.push({ json: {
+              sourceId: response.sourceId, filename: uploadFilename, mediaType: uploadMediaType,
+              fileSizeBytes: uploadBytes.length, expiresAt: response.expiresAt,
+            }, pairedItem: { item: i } });
+            continue;
+          }
+          checkCancelled();
+          const inspected = await request('statement/inspect', { sourceId: response.sourceId, locale: body.locale });
+          if (typeof inspected.sourceId !== 'string' || !inspected.sourceId) {
+            throw new NodeOperationError(this.getNode(), 'Statement could not be inspected', { itemIndex: i });
+          }
+          checkCancelled();
+          const exportProfile = this.getNodeParameter('exportProfile', i) as string;
+          const quote = await request('conversion/prepare', { sourceId: inspected.sourceId, exportProfile, locale: body.locale });
+          const required = quote.requiredCredits;
+          if (quote.status !== 'ready' || typeof quote.quoteId !== 'string' || !quote.quoteId ||
+              quote.exportProfile !== exportProfile || typeof required !== 'number' || !Number.isSafeInteger(required) || required < 1 ||
+              typeof quote.availableCredits !== 'number' || quote.availableCredits < required) {
+            throw new NodeOperationError(this.getNode(), 'Conversion unavailable: check the document, export format and available credits. No conversion was started.', { itemIndex: i });
+          }
+          if (required > approvedCredits) {
+            throw new NodeOperationError(this.getNode(), `This statement needs ${required} credits, above your limit of ${approvedCredits}. No conversion was started.`, { itemIndex: i });
+          }
+          checkCancelled();
+          startAttempted = true;
+          // Exactly one paid start. Never issue a new quote after a lost response.
+          const receipt = await request('conversion/start', { quoteId: quote.quoteId, maximumCredits: approvedCredits, confirmedByUser: true });
+          if (receipt.status === 'payment_required') {
+            startAttempted = false;
+            throw new NodeOperationError(this.getNode(), 'Insufficient credits. No conversion was started.', { itemIndex: i });
+          }
+          if (typeof receipt.jobId === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(receipt.jobId)) jobId = receipt.jobId;
+          if (receipt.status !== 'queued' || !jobId || receipt.creditsReserved !== required) {
+            throw new NodeOperationError(this.getNode(), 'Unexpected conversion receipt', { itemIndex: i });
+          }
+          creditsReserved = required;
+          const deadline = Date.now() + 300_000;
+          let validated = false;
+          // Immediate first status check, then bounded polling. No new paid start.
+          for (let poll = 0; poll < 60 && Date.now() < deadline; poll++) {
+            checkCancelled();
+            const status = await request('conversion/status', { jobId });
+            if (status.jobId !== jobId) throw new NodeOperationError(this.getNode(), 'Conversion status identity mismatch', { itemIndex: i });
+            if (status.status === 'completed' && status.exportReady === true && status.qualityStatus === 'validated') {
+              validated = true;
+              break;
+            }
+            if (status.status !== 'queued' && status.status !== 'processing') {
+              throw new NodeOperationError(this.getNode(), 'Conversion requires review or did not complete successfully. No accounting file was forwarded.', { itemIndex: i });
+            }
+            const delay = Math.min(5000, Math.max(0, deadline - Date.now()));
+            if (delay === 0) break;
+            checkCancelled();
+            await sleepUnlessExecutionCancelled(this, delay);
+          }
+          if (!validated) throw new NodeOperationError(this.getNode(), 'Conversion is still processing after the wait limit', { itemIndex: i });
+          checkCancelled();
+          response = await request('conversion/download', { jobId });
+          if (response.jobId !== jobId) throw new NodeOperationError(this.getNode(), 'Export identity mismatch', { itemIndex: i });
+        }
+        if (operation === 'download_export_file' || compound) {
           // A soft-fail export must go through manual review rather than a
           // downstream unattended accounting import.
           if (response.qualityStatus !== 'validated') {
@@ -444,7 +553,7 @@ export class KontoCsv implements INodeType {
           if (typeof filename !== 'string' || !filename || /[\\/]/.test(filename) || typeof mediaType !== 'string') {
             throw new NodeOperationError(this.getNode(), 'Invalid export metadata', { itemIndex: i });
           }
-          const field = this.getNodeParameter('outputBinaryPropertyName', i) as string;
+          const field = compound ? (typeof compoundOptions.outputBinaryPropertyName === 'string' ? compoundOptions.outputBinaryPropertyName : 'data') : this.getNodeParameter('outputBinaryPropertyName', i) as string;
           if (!field || ['__proto__', 'constructor', 'prototype'].includes(field)) {
             throw new NodeOperationError(this.getNode(), 'Invalid output binary field', { itemIndex: i });
           }
@@ -460,18 +569,28 @@ export class KontoCsv implements INodeType {
           output.push({ json: {
             jobId: response.jobId, filename, mediaType, qualityStatus: response.qualityStatus,
             fileSizeBytes: bytes.length,
+            ...(compound ? { status: 'completed', creditsReserved } : {}),
           }, binary: { [field]: await this.helpers.prepareBinaryData(bytes, filename, mediaType) }, pairedItem: { item: i } });
         } else {
           output.push({ json: response, pairedItem: { item: i } });
         }
       } catch (error) {
+        // Never leak a signed quote/storage URL in an error; after a paid start,
+        // always preserve the job reference so the operator can resume safely.
+        const safeError = compound && startAttempted
+          ? new NodeOperationError(this.getNode(), jobId
+            ? `Conversion job ${jobId}: no validated file returned. Check its status or download the existing export; do not rerun this paid action.`
+            : 'Conversion start could not be confirmed. Check your KontoCSV jobs before retrying; do not start a second conversion blindly.', { itemIndex: i })
+          : compound && !(error instanceof NodeOperationError)
+            ? new NodeOperationError(this.getNode(), 'KontoCSV preflight failed. No conversion was started.', { itemIndex: i })
+            : error;
         if (this.continueOnFail()) {
           output.push({
-            json: { error: error instanceof Error ? error.message : 'Unknown error' },
+            json: { error: safeError instanceof Error ? safeError.message : 'Unknown error', ...(jobId ? { jobId } : {}) },
             pairedItem: { item: i },
           });
         } else {
-          throw new NodeOperationError(this.getNode(), error as Error, { itemIndex: i });
+          throw new NodeOperationError(this.getNode(), safeError as Error, { itemIndex: i });
         }
       }
     }

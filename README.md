@@ -2,28 +2,23 @@
 
 KontoCSV securely converts bank statements into accounting-ready exports. This community node uses native REST actions backed by the **existing KontoCSV OAuth2, credit wallet and validated conversion pipeline**. It does not create a separate billing implementation.
 
-## Connect
+## Convert a bank statement in one step
 
-1. Add the **KontoCSV OAuth2 API** credential in n8n.
-2. Connect via the existing KontoCSV signup/login/SSO/consent flow (https://www.kontocsv.de/en/signup). After authorisation you return to n8n.
-3. Receive a PDF or transaction CSV from Gmail, Drive, Dropbox, a Webhook or any preceding n8n node. Select **Statement → Upload** and set Input Binary Field (usually `data`). The file is transferred directly to private KontoCSV storage over a short-lived signed HTTPS URL.
-4. Connect **Inspect** and **Prepare**. Select the accounting export profile; the node automatically maps the previous `sourceId` and returns the exact required credits.
-5. After the account holder has explicitly authorized spending, enable **Confirm Credit Charge** in **Start Confirmed Conversion** and set **Maximum Credits per File**. The server compares the signed quote against this fixed limit before reserving credits. The quote ID is mapped automatically.
-6. Use a Wait node and **Get Conversion Status** until the job finishes. **Download Export File** returns a validated accounting file as n8n binary data (default `data`), ready for a Drive, Dropbox, email or accounting workflow. No email job ID, copying IDs or manual browser download is needed.
+1. Connect the **KontoCSV OAuth2 API** credential.
+2. Connect an incoming PDF/CSV binary item (e.g. from Gmail, Drive, Dropbox or HTTP Request) to **KontoCSV → Statement → Convert**.
+3. Choose the export format and maximum credits per file. Enable **Confirm Credit Charge** only if you authorize spending existing credits. The default binary input field is `data`.
 
-## Ready-to-import workflow
+The node performs the secure upload, inspection, signed quote, credit-limit check, conversion, bounded status polling and validated binary download internally. The output is an accounting file in the binary field `data`, ready for your next workflow node. No manual IDs, no Wait/IF nodes and no browser handoff are needed for the standard workflow.
 
-Import [statement-to-accounting.json](examples/statement-to-accounting.json) from the repository into n8n. It uses a one-page fictional PDF served by KontoCSV. Assign your KontoCSV credential to every KontoCSV node. Inspect the quote first, then explicitly enable the charge in Start approved conversion if you accept the one-credit test. The template is inactive and confirmation is **off** by default. Execute the start once, then reuse its returned job ID for any status or download retry.
+### Ready-to-import example
 
-The included Wait/IF loop checks status every ten seconds and exits after at most thirty polls. It never loops back to the paid action. Non-ready quotes, rejected starts, review-required exports and timeouts are not passed to the binary download node. Replace Fetch synthetic PDF with your own incoming-file node, and connect the binary output to your accounting or storage destination. The template's quote branch is also limited to one credit for the synthetic example; adjust it together with the server-checked Maximum Credits per File for your real workflow.
+Import [statement-to-accounting.json](examples/statement-to-accounting.json). It contains exactly three nodes: Manual Trigger → Fetch synthetic PDF → Convert bank statement. Assign your KontoCSV credential once, and enable the one-credit charge only after approval. The included PDF is fictional. Connect the result to your desired accounting or storage destination. The template is inactive and charge authorization is off by default.
 
-### Other actions and safety
+### Advanced controls and failure handling
 
-The two browser-upload actions and Get Export Download (short-lived URL) remain available for interactive or AI-agent handoffs and compatibility. Native binary upload/download uses a 100 MiB per-file transfer limit because these operations buffer files inside n8n. Larger files can use the existing browser-upload flow. Download Export File deliberately refuses exports requiring manual review; use Get Export Download for a human to inspect those files.
+The optional Options collection controls language and the output binary field. Existing individual upload/inspect/prepare/start/status/download operations remain compatible for advanced integrations, long-running jobs and recovery; see [advanced-conversion-control.json](examples/advanced-conversion-control.json). The standard action checks status for up to five minutes after the paid start (bounded requests), and never forwards an unvalidated or review-required export. On a timeout or interrupted response, check the existing job using the reference in the error, or your KontoCSV dashboard if a start receipt was not received. Do not retry the whole paid action blindly; Retry On Fail must be disabled. The server deduplicates the same signed quote, not every new upload. Deduplicate incoming documents in recurring workflows.
 
-Do not enable automatic retries of the paid node or restart a whole failed workflow blindly: the server deduplicates the **same signed quote**, not every new upload or newly issued quote. In recurring workflows deduplicate incoming attachments by a stable source identifier, retain the original job ID, and resume status/download rather than creating a fresh quote. Credit purchases are never exposed. Use the read-only balance/status actions as AI tools; credit-charge confirmation and the maximum budget cannot be set by AI expressions.
-
-Credit purchases take place on KontoCSV, not inside this node. A conversion without sufficient credits or explicit confirmation is rejected.
+Native binary transfers are limited to 100 MiB per file. Larger files can use the advanced browser handoff. Credit purchases are not exposed; the account-holder confirmation and fixed per-file limit cannot be set by AI expressions. Use the read-only credit balance/status actions as AI-agent tools.
 
 ## OAuth integration
 
@@ -40,6 +35,6 @@ Before publication: deploy the additive REST adapter and restricted OAuth DCR po
 
 GitHub Actions create a **staged** npm release with OIDC provenance. The owner must separately approve the staged version through npm 2FA. Only then submit the public npm URL to https://creators.n8n.io/nodes .
 
-All 24 export profiles in the central connector contract are offered. The six end-to-end workflow steps and credit balance are the primary user-facing actions; browser upload and signed download links are optional handoff operations. This version adds native binary operations without removing the existing eight operations.
+All 24 export profiles remain available. Convert is the default Statement operation; the original individual actions remain available for advanced and recovery workflows.
 
-**Version 0.1.3:** native binary workflows, automatically mapped capabilities and an authenticated per-file credit limit.
+**Version 0.1.4:** one-node statement-to-accounting conversion, with the existing server-verified credit cap and export-quality guard.

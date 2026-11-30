@@ -166,3 +166,102 @@ test('credit budget is a fixed positive integer and invalid budgets stop before 
    await assert.rejects(()=>new KontoCsv().execute.call(x.context));assert.equal(x.calls.length,0);
  }
 });
+
+
+function simpleConversion(overrides = {}, changes = {}) {
+  const values = {binaryPropertyName:'data', exportProfile:'standard_bank', maximumCredits:1, confirmedByUser:true, options:{}, ...overrides};
+  const x = binaryExecution('convert_statement', values, {});
+  const replies = {
+    'statement/direct-upload-session': {sourceId:'uninspected',uploadUrl,storagePublicKey:'public-test-key'},
+    'statement/inspect': {sourceId:'inspected'},
+    'conversion/prepare': {status:'ready',quoteId:'q2.synthetic',exportProfile:'standard_bank',requiredCredits:1,availableCredits:40},
+    'conversion/start': {status:'queued',jobId:'synthetic-job',creditsReserved:1},
+    'conversion/status': {status:'completed',jobId:'synthetic-job',qualityStatus:'validated',exportReady:true},
+    'conversion/download': {jobId:'synthetic-job',downloadUrl,filename:'statement.csv',mediaType:'text/csv',qualityStatus:'validated'},
+    ...changes,
+  };
+  x.context.helpers.httpRequestWithAuthentication=async (credential, request)=>{
+    x.calls.push({credential,request});
+    const route=request.url.split('/api/integrations/n8n/')[1];
+    const reply=replies[route];
+    if(typeof reply==='function')return reply();
+    assert.ok(reply,'Unexpected route '+route);
+    return reply;
+  };
+  return x;
+}
+const runSimple=x=>new KontoCsv().execute.call(x.context);
+const routeNames=x=>x.calls.map(c=>c.request.url.split('/api/integrations/n8n/')[1]);
+test('standard single-node conversion runs the real native file workflow and emits a binary, with no technical IDs in user inputs',async()=>{
+ const x=simpleConversion();
+ const [items]=await runSimple(x);
+ assert.deepEqual(routeNames(x),['statement/direct-upload-session','statement/inspect','conversion/prepare','conversion/start','conversion/status','conversion/download']);
+ assert.deepEqual(x.calls[1].request.body,{sourceId:'uninspected',locale:'en'});
+ assert.deepEqual(x.calls[2].request.body,{sourceId:'inspected',exportProfile:'standard_bank',locale:'en'});
+ assert.deepEqual(x.calls[3].request.body,{quoteId:'q2.synthetic',maximumCredits:1,confirmedByUser:true});
+ assert.equal(x.calls[4].request.body.jobId,'synthetic-job');
+ assert.equal(x.calls[5].request.body.jobId,'synthetic-job');
+ assert.equal(items[0].json.status,'completed');
+ assert.equal(items[0].json.creditsReserved,1);
+ assert.equal(items[0].json.jobId,'synthetic-job');
+ assert.equal(items[0].binary.data.fileName,'statement.csv');
+ assert.equal(Buffer.from(items[0].binary.data.data,'base64').toString(),x.downloadBytes.toString());
+ assert.equal(x.storageCalls.length,2);
+ for(const key of ['quoteId','sourceId','downloadUrl','uploadUrl','storagePublicKey']) assert.equal(items[0].json[key],undefined);
+ const props=new KontoCsv().description.properties;
+ const defaultOperation=props.find(p=>p.name==='operation'&&p.displayOptions.show.resource.includes('statement'));
+ assert.equal(defaultOperation.default,'convert_statement');
+ for(const key of ['sourceId','quoteId','jobId','uploadSessionId','locale','outputBinaryPropertyName']){
+   const prop=props.find(p=>p.name===key);
+   assert.ok(!prop.displayOptions.show.operation.includes('convert_statement'),key+' must not be a required/simple field');
+ }
+});
+test('single-node action cannot upload or spend without authorization, a valid limit and retry disabled',async()=>{
+ for(const values of [{confirmedByUser:false},{confirmedByUser:'true'},{maximumCredits:0},{maximumCredits:1.5},{options:{outputBinaryPropertyName:'__proto__'}}]){
+  const x=simpleConversion(values);
+  await assert.rejects(()=>runSimple(x));assert.equal(x.calls.length,0);
+ }
+ const x=simpleConversion();x.context.getNode=()=>({name:'KontoCSV',retryOnFail:true});
+ await assert.rejects(()=>runSimple(x));assert.equal(x.calls.length,0);
+});
+test('signed quote above fixed budget or insufficient credits stops before paid start',async()=>{
+ for(const quote of [
+  {status:'ready',quoteId:'q2.synthetic',exportProfile:'standard_bank',requiredCredits:2,availableCredits:40},
+  {status:'insufficient_credits',quoteId:'q2.synthetic',exportProfile:'standard_bank',requiredCredits:1,availableCredits:0},
+  {status:'ready',quoteId:'q2.synthetic',exportProfile:'lexware',requiredCredits:1,availableCredits:40},
+ ]){
+  const x=simpleConversion({}, {'conversion/prepare':quote});
+  await assert.rejects(()=>runSimple(x));
+  assert.deepEqual(routeNames(x),['statement/direct-upload-session','statement/inspect','conversion/prepare']);
+ }
+});
+test('a soft fail, wrong job identity, or invalidated export never enters downstream accounting',async()=>{
+ for(const changes of [
+  {'conversion/status':{jobId:'synthetic-job',status:'soft_fail',qualityStatus:'review_required',exportReady:false}},
+  {'conversion/status':{jobId:'wrong-job',status:'completed',qualityStatus:'validated',exportReady:true}},
+  {'conversion/download':{jobId:'synthetic-job',downloadUrl,qualityStatus:'review_required'}},
+ ]){
+  const x=simpleConversion({},changes);x.context.continueOnFail=()=>true;
+  const [items]=await runSimple(x);
+  assert.equal(items[0].binary,undefined);assert.equal(items[0].json.jobId,'synthetic-job');
+  assert.match(items[0].json.error,/synthetic-job/);assert.equal(x.storageCalls.length,1);
+  assert.equal(routeNames(x).filter(p=>p==='conversion/start').length,1);
+ }
+});
+test('lost start response cannot trigger another paid call or expose a quote',async()=>{
+ const x=simpleConversion({}, {'conversion/start':()=>{throw Error('q2.secret-token')}});
+ x.context.continueOnFail=()=>true;
+ const [items]=await runSimple(x);
+ assert.equal(routeNames(x).filter(p=>p==='conversion/start').length,1);
+ assert.ok(!items[0].json.error.includes('secret-token'));
+ assert.match(items[0].json.error,/before retrying/);
+});
+test('cancelled polling preserves the original job reference without restarting conversion',async()=>{
+ const ctrl=new AbortController();
+ const x=simpleConversion({}, {'conversion/status':()=>{ctrl.abort();return {jobId:'synthetic-job',status:'processing',qualityStatus:'pending',exportReady:false}}});
+ x.context.getExecutionCancelSignal=()=>ctrl.signal;
+ x.context.continueOnFail=()=>true;
+ const [items]=await runSimple(x);
+ assert.equal(items[0].json.jobId,'synthetic-job');assert.equal(items[0].binary,undefined);
+ assert.equal(routeNames(x).filter(p=>p==='conversion/start').length,1);
+});
