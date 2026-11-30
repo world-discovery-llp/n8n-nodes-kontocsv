@@ -1,11 +1,11 @@
 {
   "name": "n8n-nodes-kontocsv",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Bank statement to CSV, DATEV, MT940, CAMT.053 and accounting exports with existing KontoCSV credits.",
   "license": "MIT",
   "author": {
     "name": "World Discovery LLP",
-    "email": "support@kontocsv.com"
+    "email": "support@kontocsv.de"
   },
   "homepage": "https://www.kontocsv.de",
   "keywords": [
